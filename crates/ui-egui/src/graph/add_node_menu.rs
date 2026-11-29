@@ -25,16 +25,20 @@ fn menu(
     if !blocked {
         ui.input(|input| {
             // One keystroke can bring both a key and the text it types: on a Russian layout the
-            // B key types «и». Both letters of the latest keystroke make up the filter.
+            // B key types «и». Both letters of the latest keystroke make up the filter; a later
+            // keystroke in the same frame replaces them.
             let mut typed = Vec::new();
+            let mut after_letter_key = false;
             for event in &input.events {
                 match event {
                     Event::Key { key, pressed: true, modifiers, .. } if !(modifiers.ctrl || modifiers.alt || modifiers.command) => {
+                        after_letter_key = false;
                         if *key == Key::Backspace {
                             typed.clear();
                             filter.clear();
                         } else if key.name().len() == 1 {
-                            typed.extend(key.name().chars().next().map(|letter| letter.to_ascii_lowercase()));
+                            typed = key.name().chars().next().map(|letter| letter.to_ascii_lowercase()).into_iter().collect();
+                            after_letter_key = true;
                         }
                     }
                     Event::Text(text) if !(input.modifiers.ctrl || input.modifiers.alt || input.modifiers.command) => {
@@ -42,8 +46,14 @@ fn menu(
                         if let (Some(letter), None) = (chars.next(), chars.next())
                             && letter.is_alphanumeric()
                         {
+                            // The text of the key just pressed joins its letter; text on its own
+                            // (an input method) starts a new keystroke.
+                            if !after_letter_key {
+                                typed.clear();
+                            }
                             typed.extend(letter.to_lowercase().next());
                         }
+                        after_letter_key = false;
                     }
                     _ => {}
                 }
@@ -189,6 +199,28 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         harness.step();
         assert_eq!(*harness.state(), Some("svg"));
+    }
+
+    /// Keys that arrive in one frame filter by the last of them, as they would one frame apart.
+    #[test]
+    fn the_last_keystroke_of_a_frame_sets_the_filter() {
+        let app = app();
+        let mut harness = Harness::builder().build_ui_state(
+            move |ui, selected: &mut Option<&'static str>| {
+                if let Some(id) = super::show(&app, ui, [("svg", "SVG", "Atomic nodes"), ("grayscale", "Grayscale conversion", "Atomic nodes")]) {
+                    *selected = Some(id);
+                }
+            },
+            None,
+        );
+        harness.run_steps(3);
+        harness.key_press(egui::Key::S);
+        harness.event(egui::Event::Text("s".into()));
+        harness.key_press(egui::Key::G);
+        harness.event(egui::Event::Text("g".into()));
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        assert_eq!(*harness.state(), Some("grayscale"));
     }
 
     /// In Russian the B key still finds Blur by its English name, and typing «р» finds the
